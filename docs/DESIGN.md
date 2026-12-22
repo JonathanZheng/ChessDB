@@ -17,10 +17,17 @@ versus 328,883 (4.254) rounding down at every move. Against those
 | One byte per move index |77310|1.70x|50505|1.11x|
 
 SAN carries 0.771 bits per text byte before framing. Binary assumes
-implicit boundaries. Only SAN is the interchange format. Limiting choices
-to the first 16 generated moves yielded 300242 bits in 77941 plies
-(3.85, down 18%). This measures a shortlist budget for a potential
-engine mode. Generator order alone provides no evidence of plausibility.
+implicit boundaries. Only SAN is the interchange format.
+
+**Plausibility decision.** Keep the shortlist experimental. The default
+codec continues to use all legal moves. With seed 42 and the same game
+and ply limits, taking the first 16 generated moves produced 300,242
+theoretical bits over 77,941 plies. Capacity fell from 4.702 to 3.852
+bits per ply (18.1%), so a fixed payload would need about 22.1% more
+plies at these rates, before framing. Generator order gives no evidence
+that play looks more natural. An engine or frequency ranking would
+change the positions visited and needs its own measurements of both
+capacity and move quality.
 
 On the 175411 byte python-chess module, xz gave 32068 bytes in 121 ms,
 Brotli 30696 in 263 ms and zstd level 9 gave 35472 in 4 ms.
