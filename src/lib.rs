@@ -1,6 +1,9 @@
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
-use shakmaty::{Chess, Position, san::SanPlus};
+use shakmaty::{
+    Chess, Position,
+    san::{SanPlus, Suffix},
+};
 use std::fmt::Write;
 
 fn finished(board: &Chess, ply: usize) -> bool {
@@ -64,6 +67,9 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
             value += &product * index as u32;
             product *= moves.len() as u32;
             board.play_unchecked(m);
+            if san.suffix != Suffix::from_position(&board) {
+                return None;
+            }
             ply += 1;
             if product.bits() > 512 {
                 if value.bits() > 512 {

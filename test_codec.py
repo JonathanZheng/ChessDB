@@ -1,3 +1,4 @@
+import hashlib
 import unittest, random, subprocess, io
 import chess, chess.pgn
 from chessdb import encode, decode, ENGINE
@@ -22,6 +23,27 @@ class Codec(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode(archive)
         self.assertEqual(decode(archive, unseal=reverse), b"hello")
+
+    def test_falsy_hooks(self):
+        class Reverse:
+            def __bool__(self):
+                return False
+
+            def __call__(self, data):
+                return data[::-1]
+
+        archive = encode(b"hello", seal=Reverse())
+        with self.assertRaisesRegex(ValueError, "requires unseal"):
+            decode(archive)
+        self.assertEqual(decode(archive, unseal=Reverse()), b"hello")
+
+    def test_false_mate_with_refreshed_digest(self):
+        games = encode(b"hello").split(b"\n", 1)[1]
+        opening = games.split()[3]
+        games = games.replace(b"1. " + opening, b"1. " + opening + b"#", 1)
+        digest = hashlib.sha256(games).hexdigest().encode()
+        with self.assertRaisesRegex(ValueError, "Invalid chess moves"):
+            decode(b'[ArchiveDigest "' + digest + b'"]\n' + games)
 
     def test_order(self):
         pgn = encode(random.Random(8).randbytes(4096))

@@ -23,12 +23,12 @@ def encode(data: bytes, *, seal=None) -> bytes:
     packed = brotli.compress(data)
     compressed = len(packed) < len(data)
     body = packed if compressed else data
-    if seal:
+    if seal is not None:
         body = seal(body)
     frame = (
         HEADER.pack(
             b"CDB1",
-            compressed + 2 * bool(seal),
+            compressed + 2 * (seal is not None),
             len(data),
             len(body),
             hashlib.sha256(data).digest(),
@@ -62,7 +62,7 @@ def decode(pgn: bytes, *, unseal=None) -> bytes:
         raise ValueError("Invalid archive frame")
     body = frame[HEADER.size : end]
     if flags & 2:
-        if not unseal:
+        if unseal is None:
             raise ValueError("Encrypted archive requires unseal")
         body = unseal(body)
     data = brotli.decompress(body) if flags & 1 else body
