@@ -1,5 +1,4 @@
 # ChessDB
-chess as a database
 
 ## Store a file as chess games
 
@@ -21,12 +20,12 @@ must be new. The library exposes `chessdb.encode(data)` and
 `chessdb.decode(pgn)` on bytes. Preserve game order and exact formatting.
 Only decode trusted archives. This provides no secrecy by default.
 
-A 1 MB random input measured **4.68 bits per ply**, **10.41x PGN size**
-and **4.14x with external zstd**. Encoding reached 24 MB/min and decoding
-58 MB/min. Budget about 312 MB of PGN for a 30 MB compressed project
-or 124 MB with zstd. Decompress outer zstd before decoding. Tens of MB
-are practical on a desktop with several GB free RAM since the codec
-holds multiple copies in memory. See [measurements and format](docs/DESIGN.md).
+A 30 MB random input produced **312.33 MB of PGN** or **123.98 MB with
+external zstd**. Decompress outer zstd before decoding. Two 100 MB random
+round trips on an Apple M3 each produced 1,041.09 MB of PGN or 413.28 MB
+with zstd. Encoding took 247 to 284 seconds and decoding took 140 to 143
+seconds. Peak resident memory reached 2.83 GB for Python and 1.15 GB for
+the Rust helper. See [measurements and format](docs/DESIGN.md).
 
 The Rust helper uses GPL-3.0-or-later shakmaty. Account for its license
 when distributing linked binaries.
