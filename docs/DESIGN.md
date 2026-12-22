@@ -63,3 +63,27 @@ from human play. Preserve Cargo.lock for move order compatibility.
 A 10 MB seeded random round trip produced 104,111,949 PGN bytes in
 110,190 games at 25.27 MB/min encode and 59.57 MB/min decode.
 Outer zstd reduced this to 41,331,875 bytes.
+
+### Larger round trips
+
+On a 16 GB Apple M3 running macOS, two 100 MB runs each produced
+1,041,091,623 PGN bytes and 413,281,628 bytes with external zstd.
+All sizes use decimal units. Each run used a fresh Python 3.12 process,
+seed 42 and the release helper built with Rust 1.87. To repeat, run
+`python benchmark_scale.py 100000000` twice and then use `30000000`.
+
+| Input and run | Encode (s) | Decode (s) | Encode (MB/min) | Decode (MB/min) | Python peak (MB) | Helper peak (MB) | Load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 100 MB first | 284.3 | 142.6 | 21.1 | 42.1 | 2,621 | 1,052 | 5.25 / 4.01 / 2.63 |
+| 100 MB second | 247.1 | 139.7 | 24.3 | 42.9 | 2,827 | 1,146 | 2.53 / 2.82 / 3.21 |
+| 30 MB | 71.7 | 41.7 | 25.1 | 43.2 | 1,092 | 347 | 3.28 / 2.50 / 2.40 |
+
+The 30 MB random input produced 312,329,433 PGN bytes and 123,981,708
+bytes with external zstd. Actual project sizes depend on compressibility.
+
+Load shows the one-minute system load average before encoding, after
+encoding and after decoding. Other work ran concurrently. Wall times
+include pipes and the decoded byte comparison, excluding input generation
+and outer compression. Peak resident memory comes from getrusage through
+the end of decoding. Python and its largest child can peak at different
+times, so these figures do not give a combined peak.
