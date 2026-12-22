@@ -1,0 +1,65 @@
+# Storage experiment
+
+Run cargo run --release --bin sample then python3 measure.py on arm64 macOS.
+500 seeded games capped at 160 plies produced 77,310 moves in 72 ms with
+Rust shakmaty bitboards including SAN and UCI formatting. Python chess
+took 256 ms for 50 independently sampled games with SAN alone. Use a
+Rust subprocess per file to amortize startup.
+
+The sum of log2(branch count) was 363,501 bits (4.702 per ply),
+versus 328,883 (4.254) rounding down at every move. Against those
+45,438 theoretical bytes the sample measured as follows.
+
+| Representation | Bytes | Expansion | zstd level 3 bytes | Expansion |
+|---|---:|---:|---:|---:|
+| SAN with Result |471356|10.37x|188237|4.14x|
+| UCI lines |387428|8.53x|153271|3.37x|
+| One byte per move index |77310|1.70x|50505|1.11x|
+
+SAN carries 0.771 bits per text byte before framing. Binary assumes
+implicit boundaries. Only SAN is the interchange format. Limiting choices
+to the first 16 generated moves yielded 300242 bits in 77941 plies
+(3.85, down 18%). This measures a shortlist budget for a potential
+engine mode. Generator order alone provides no evidence of plausibility.
+
+On the 175411 byte python-chess module, xz gave 32068 bytes in 121 ms,
+Brotli 30696 in 263 ms and zstd level 9 gave 35472 in 4 ms.
+Choose Brotli for density with raw fallback. Compression can make PGN
+smaller than highly repetitive originals, but expect substantial expansion
+relative to compressed archives.
+
+## Format
+
+Use 64 byte little endian integers. Repeatedly take remainder and divide
+by the legal count until the product reaches 2^512. Decode by summing
+each index times the preceding product. This wastes less than one move
+of capacity per block and bounds integer work. One choice consumes no bits.
+Reset the board at 160 plies, insufficient material or no legal moves,
+carrying the unfinished integer across games. End immediately after
+the final block. Pin the legal list order to shakmaty 0.29.4.
+
+The first game adds ArchiveDigest, a hex SHA-256 over all bytes starting
+at the first Result tag. Physical order is authoritative. Preserve the
+file exactly, including whitespace. Reordering is detected, not repaired.
+The frame starts with CDB1, one flag byte (bit 0 Brotli, bit 1 sealed),
+big endian u64 original and stored lengths, then the 32 byte SHA-256 of
+the original, stored bytes and zero padding. Callers can supply seal and
+unseal functions for authenticated encryption after compression. Lengths
+and plaintext hash remain visible. Checksums alone cannot prevent forgery.
+Use trusted inputs since decoding and decompression are unbounded in memory.
+
+## End to end
+
+On 1,000,000 seeded random bytes the codec used 1,708,826 plies
+across 11,012 games (minimum 5, median 160, maximum 160).
+That is 4.682 bits per ply and 0.768 bits per PGN byte. PGN took
+10,414,583 bytes. Adding six conventional tournament tags per game
+would take 11,460,723 bytes. Whole file zstd took 4,135,186 bytes.
+Encoding reached 24.1 MB/min and decoding 58.4 MB/min including pipes.
+Games are legal move sequences with open results, without adjudicating
+repetition or claiming draws. Random play is readily distinguishable
+from human play. Preserve Cargo.lock for move order compatibility.
+
+A 10 MB seeded random round trip produced 104,111,949 PGN bytes in
+110,190 games at 25.27 MB/min encode and 59.57 MB/min decode.
+Outer zstd reduced this to 41,331,875 bytes.
