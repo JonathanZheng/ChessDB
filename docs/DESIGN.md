@@ -157,3 +157,52 @@ some runs overlapped tests, so these measurements cannot establish a
 speed advantage. Each chunk adds a subprocess per direction and loses
 compression context across boundaries. Smaller chunks and compressible
 data may cost more.
+
+## Indexed archives, version 1
+
+Use a fresh binary destination and a mapping of logical path strings
+to bytes. Keep the seekable source open while reading.
+
+```python
+from archive import Archive, write_archive
+
+with open("files.pgn", "xb") as dest:
+    write_archive(dest, {"notes/a": b"abcdef", "b": b"xyz"}, chunk_size=4)
+
+with open("files.pgn", "rb") as source:
+    archive = Archive(source)
+    print(archive.entries)                 # manifest only
+    assert archive.read("notes/a", 3, 5) == b"de"
+    assert archive.read("b") == b"xyz"
+```
+
+The first game starts with `[ArchiveIndex "1 N"]` and LF. N is the
+positive decimal byte length of the immediately following CDB1 manifest
+record, including its ArchiveDigest tag and trailing blank line. File
+records follow the manifest. Keep all bytes intact. The additional tag
+selects the index format and is outside the CDB1 digest. A wrong length
+changes the digest input or exceeds the file bounds.
+
+The manifest is ASCII JSON written with Python json.dumps, sorted keys,
+ASCII escaping and separators comma and colon without spaces. Its shape
+is `[chunk_size, {path: [size, file_sha256, [[offset, length, chunk_sha256], ...]]}]`.
+All checksums are lowercase hex SHA-256 of plaintext. Each nonempty path
+is a logical name. No names are resolved on disk. Sizes and offsets are
+in bytes. The common positive plaintext chunk size defaults to 65536.
+Chunk arrays follow plaintext order and empty files have no records.
+Every offset is relative to the first byte after the manifest. Positive
+PGN lengths include the ChunkDigest tag and final blank line. Together
+the spans cover the data area exactly once.
+
+Each span is an independent one-record CDB2 payload. Its internal index
+is zero and count is one. File order and whole-file integrity belong to
+the manifest. A future writer can copy matching records verbatim when
+other chunks change, including changes within a file.
+
+Opening checks manifest integrity, shape, offsets and total extent.
+Reads use half-open bounds within the file and seek directly to each
+intersecting record. Each selected chunk must match its expected size
+and digest. Full reads also verify the file digest. Damage to an
+unselected record of unchanged length is detected only when read.
+ArchiveError reports missing or damaged records. Unknown paths raise
+KeyError. As with the underlying codec, only open trusted archives.
