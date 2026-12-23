@@ -23,9 +23,10 @@ Only decode trusted archives. This provides no secrecy by default.
 
 After setup, run these commands on macOS or Linux. Use new output paths
 with existing parents. Keep the archive outside the source folder.
-Pack and update stage the archive in a private directory beside the
-destination. Publishing the completed file requires hard link support
-on that filesystem and fails if the destination already exists.
+Pack and update stage the archive in a private `.chessdb-` folder followed
+by 32 hexadecimal characters in the destination's parent directory.
+Publishing the completed file requires hard link support on that filesystem
+and fails if the destination already exists.
 
 ```sh
 python3 chessdb.py pack project project.pgn
@@ -38,7 +39,13 @@ Permissions, timestamps and ownership are omitted. Folder operations
 reject symlinks and special files. Use UTF-8 names without backslashes,
 colons or conflicting case or Unicode spellings. Extraction rejects
 absolute names, dot components and parent traversal. A failed unpack
-can leave a partial output directory. Only open trusted archives.
+can leave a partial output directory. If pack, unpack or update is
+forcibly stopped, pack and update can leave a `.chessdb-` staging folder
+with a 32 hexadecimal character suffix beside the destination, and
+unpack can leave a partial output directory. After confirming the
+command is no longer running, list the destination's parent directory
+and remove only the exact leftover folder from the interrupted run with
+`rm -rf`; keep the source folder and archive. Only open trusted archives.
 
 ## Add or replace a file
 
