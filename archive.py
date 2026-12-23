@@ -33,6 +33,15 @@ def _json(value):
     return json.dumps(value, separators=(",", ":"), sort_keys=True).encode("ascii")
 
 
+def _write_all(destination, data):
+    pending = memoryview(data)
+    while pending:
+        count = destination.write(pending)
+        if type(count) is not int or not 0 < count <= len(pending):
+            raise OSError("Incomplete archive write")
+        pending = pending[count:]
+
+
 def write_archive(destination, files, *, chunk_size=65536):
     """Write a new archive from a mapping of path strings to bytes."""
     if type(chunk_size) is not int or chunk_size <= 0:
@@ -42,6 +51,8 @@ def write_archive(destination, files, *, chunk_size=65536):
         for path, data in files.items():
             if not isinstance(path, str) or not path:
                 raise ValueError("Expected a nonempty path string")
+            if json.loads(_json(path)) != path:
+                raise ValueError("Path cannot round-trip through JSON")
             chunks = []
             for start in range(0, len(data), chunk_size):
                 part = data[start : start + chunk_size]
@@ -51,11 +62,11 @@ def write_archive(destination, files, *, chunk_size=65536):
             entries[path] = [len(data), sha256(data).hexdigest(), chunks]
 
         manifest = chessdb.encode(_json([chunk_size, entries]))
-        destination.write(f'[ArchiveIndex "1 {len(manifest)}"]\n'.encode("ascii"))
-        destination.write(manifest)
+        _write_all(destination, f'[ArchiveIndex "1 {len(manifest)}"]\n'.encode("ascii"))
+        _write_all(destination, manifest)
         records.seek(0)
         while block := records.read(1024 * 1024):
-            destination.write(block)
+            _write_all(destination, block)
 
 
 def _number(value):
@@ -157,7 +168,7 @@ class Archive:
                 try:
                     if len(record) != chunk.length:
                         raise ArchiveError("Short record")
-                    data = chessdb.decode_chunk(record, max_size=size)
+                    data = chessdb.decode_chunk(record, max_size=size, standalone=True)
                     if len(data) != size or sha256(data).hexdigest() != chunk.checksum:
                         raise ArchiveError("Checksum mismatch")
                 except (ValueError, brotli.error) as exc:

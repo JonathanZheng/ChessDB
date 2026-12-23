@@ -116,3 +116,45 @@ class IndexedArchive(unittest.TestCase):
         self.assertEqual(archive.read("file", 1, 2), b"b")
         with self.assertRaisesRegex(ArchiveError, "File checksum"):
             archive.read("file")
+
+    def test_short_writes(self):
+        class ShortWriter(io.BytesIO):
+            def write(self, data):
+                return super().write(data[:10])
+
+        stream = ShortWriter()
+        write_archive(stream, {"x": b"abc"})
+        self.assertEqual(Archive(stream).read("x"), b"abc")
+        for count in (0, None):
+            with patch.object(stream, "write", return_value=count):
+                with self.assertRaises(OSError):
+                    write_archive(stream, {})
+
+    def test_foreign_records(self):
+        data = b"yyyy"
+        digest = hashlib.sha256(data).hexdigest()
+        foreign = list(chessdb.encode_chunks(b"xxxxyyyy", 4))[1]
+        wrong_hash = chessdb.CHUNK_INFO.pack(0, 1, bytes(32))
+        for record in (
+            foreign,
+            chessdb.encode(data),
+            chessdb._encode_frame(data, None, wrong_hash),
+        ):
+            chunks = [[0, len(record), digest]]
+            manifest = chessdb.encode(_json([4, {"file": [4, digest, chunks]}]))
+            tag = f'[ArchiveIndex "1 {len(manifest)}"]\n'.encode()
+            archive = Archive(io.BytesIO(tag + manifest + record))
+            with self.assertRaisesRegex(ArchiveError, "chunk 0"):
+                archive.read("file")
+
+    def test_surrogate_collision(self):
+        pair = "\ud83d\ude00"
+        scalar = "😀"
+        for files in ({pair: b""}, {scalar: b"", pair: b""}):
+            stream = io.BytesIO()
+            with self.assertRaises(ValueError):
+                write_archive(stream, files)
+            self.assertEqual(stream.getvalue(), b"")
+        stream = io.BytesIO()
+        write_archive(stream, {scalar: b"ok"})
+        self.assertEqual(Archive(stream).read(scalar), b"ok")
