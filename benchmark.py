@@ -4,7 +4,8 @@ from chessdb import encode, decode
 
 data = random.Random(42).randbytes(int(sys.argv[1]) if len(sys.argv) > 1 else 1000000)
 start = time.perf_counter()
-pgn = encode(data)
+chunk_size = int(sys.argv[2]) if len(sys.argv) > 2 else None
+pgn = encode(data, chunk_size=chunk_size)
 mid = time.perf_counter()
 if decode(pgn) != data:
     raise ValueError("Round trip failed")
@@ -18,7 +19,7 @@ print(
     len(lengths), min(lengths), statistics.median(lengths), max(lengths), sum(lengths)
 )
 print(
-    "bits/ply", 8 * len(data) / sum(lengths), "bits/text byte", 8 * len(data) / len(pgn)
+    "PGN bytes", len(pgn), "bits/ply", 8 * len(data) / sum(lengths), "bits/text byte", 8 * len(data) / len(pgn)
 )
 print(
     "expansion, with extra headers, zstd",

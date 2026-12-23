@@ -1,4 +1,4 @@
-"""ChessDB version 1 library and command line."""
+"""ChessDB library and command line."""
 
 import argparse
 import hashlib
@@ -18,7 +18,30 @@ def moves(mode, data):
     return result.stdout
 
 
-def encode(data: bytes, *, seal=None) -> bytes:
+CHUNK_INFO = struct.Struct(">QQ32s")
+CHUNK_TAG = b'[ChunkDigest "'
+
+
+def encode(data: bytes, *, seal=None, chunk_size=None) -> bytes:
+    """Use the original format unless a plaintext chunk size is given."""
+    if chunk_size is None:
+        return _encode_frame(data, seal)
+    return b"".join(encode_chunks(data, chunk_size, seal=seal))
+
+
+def encode_chunks(data: bytes, chunk_size: int, *, seal=None):
+    """Yield complete standalone PGN records in payload order."""
+    if not isinstance(chunk_size, int) or chunk_size <= 0:
+        raise ValueError("Expected a positive integer chunk size")
+    count = max(1, (len(data) + chunk_size - 1) // chunk_size)
+    digest = hashlib.sha256(data).digest()
+    for index in range(count):
+        start = index * chunk_size
+        info = CHUNK_INFO.pack(index, count, digest)
+        yield _encode_frame(data[start : start + chunk_size], seal, info)
+
+
+def _encode_frame(data, seal, info=b""):
     """Return canonical PGN bytes. Optional seal takes and returns bytes."""
     packed = brotli.compress(data)
     compressed = len(packed) < len(data)
@@ -27,17 +50,18 @@ def encode(data: bytes, *, seal=None) -> bytes:
         body = seal(body)
     frame = (
         HEADER.pack(
-            b"CDB1",
+            b"CDB2" if info else b"CDB1",
             compressed + 2 * (seal is not None),
             len(data),
             len(body),
             hashlib.sha256(data).digest(),
         )
+        + info
         + body
     )
     games = moves("encode", frame)
     return (
-        b'[ArchiveDigest "'
+        (CHUNK_TAG if info else b'[ArchiveDigest "')
         + hashlib.sha256(games).hexdigest().encode()
         + b'"]\n'
         + games
@@ -45,22 +69,65 @@ def encode(data: bytes, *, seal=None) -> bytes:
 
 
 def decode(pgn: bytes, *, unseal=None) -> bytes:
+    """Decode a single original archive or a complete chunk stream."""
+    if not pgn.startswith(CHUNK_TAG):
+        return _decode_frame(pgn, unseal, chunked=False)[0]
+
+    output = bytearray()
+    start = 0
+    expected = None
+    index = 0
+    while start < len(pgn):
+        end = pgn.find(CHUNK_TAG, start + 1)
+        if end == -1:
+            end = len(pgn)
+        data, (number, count, digest) = _decode_frame(
+            pgn[start:end], unseal, chunked=True
+        )
+        if expected is None:
+            expected = (count, digest)
+        if number != index or expected != (count, digest):
+            raise ValueError("Missing, mixed or out of order chunks")
+        output.extend(data)
+        index += 1
+        start = end
+    if index != count or hashlib.sha256(output).digest() != digest:
+        raise ValueError("Incomplete or corrupt chunk stream")
+    return bytes(output)
+
+
+def decode_chunk(pgn: bytes, *, unseal=None) -> bytes:
+    """Decode exactly one record yielded by encode_chunks."""
+    return _decode_frame(pgn, unseal, chunked=True)[0]
+
+
+def _decode_frame(pgn, unseal, *, chunked):
     tag, _, games = pgn.partition(b"\n")
-    if tag != b'[ArchiveDigest "' + hashlib.sha256(games).hexdigest().encode() + b'"]':
+    prefix = CHUNK_TAG if chunked else b'[ArchiveDigest "'
+    if tag != prefix + hashlib.sha256(games).hexdigest().encode() + b'"]':
         raise ValueError("Corrupt archive or games out of order")
     frame = moves("decode", games)
     if len(frame) < HEADER.size:
         raise ValueError("Incomplete archive")
     magic, flags, size, length, digest = HEADER.unpack_from(frame)
-    end = HEADER.size + length
+    offset = HEADER.size
+    info = None
+    if chunked:
+        if len(frame) < offset + CHUNK_INFO.size:
+            raise ValueError("Incomplete chunk header")
+        info = CHUNK_INFO.unpack_from(frame, offset)
+        if info[0] >= info[1]:
+            raise ValueError("Invalid chunk number")
+        offset += CHUNK_INFO.size
+    end = offset + length
     if (
-        magic != b"CDB1"
+        magic != (b"CDB2" if chunked else b"CDB1")
         or flags > 3
         or len(frame) != (end + 63) // 64 * 64
         or any(frame[end:])
     ):
         raise ValueError("Invalid archive frame")
-    body = frame[HEADER.size : end]
+    body = frame[offset:end]
     if flags & 2:
         if unseal is None:
             raise ValueError("Encrypted archive requires unseal")
@@ -68,7 +135,7 @@ def decode(pgn: bytes, *, unseal=None) -> bytes:
     data = brotli.decompress(body) if flags & 1 else body
     if len(data) != size or hashlib.sha256(data).digest() != digest:
         raise ValueError("Payload checksum failed")
-    return data
+    return data, info
 
 
 if __name__ == "__main__":
