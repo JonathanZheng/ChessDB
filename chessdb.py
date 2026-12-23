@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import brotli
 
 ENGINE = Path(__file__).resolve().parent / "target/release/moves"
@@ -68,13 +69,14 @@ def _encode_frame(data, seal, info=b""):
     )
 
 
-def decode(pgn: bytes, *, unseal=None) -> bytes:
+def decode(pgn: bytes, *, unseal=None, max_size=None) -> bytes:
     """Decode a single original archive or a complete chunk stream."""
     if not pgn.startswith(CHUNK_TAG):
-        return _decode_frame(pgn, unseal, chunked=False)[0]
+        return _decode_frame(pgn, unseal, max_size, chunked=False)[0]
 
     output = bytearray()
     start = 0
+    remaining = max_size
     expected = None
     index = 0
     while start < len(pgn):
@@ -82,12 +84,19 @@ def decode(pgn: bytes, *, unseal=None) -> bytes:
         if end == -1:
             end = len(pgn)
         data, (number, count, digest) = _decode_frame(
-            pgn[start:end], unseal, chunked=True
+            pgn[start:end], unseal, remaining, chunked=True
         )
         if expected is None:
             expected = (count, digest)
+            width = len(data)
         if number != index or expected != (count, digest):
             raise ValueError("Missing, mixed or out of order chunks")
+        if index < count - 1 and len(data) != width:
+            raise ValueError("Inconsistent chunk width")
+        if len(data) > width:
+            raise ValueError("Oversized final chunk")
+        if remaining is not None:
+            remaining -= len(data)
         output.extend(data)
         index += 1
         start = end
@@ -96,12 +105,12 @@ def decode(pgn: bytes, *, unseal=None) -> bytes:
     return bytes(output)
 
 
-def decode_chunk(pgn: bytes, *, unseal=None) -> bytes:
+def decode_chunk(pgn: bytes, *, unseal=None, max_size=None) -> bytes:
     """Decode exactly one record yielded by encode_chunks."""
-    return _decode_frame(pgn, unseal, chunked=True)[0]
+    return _decode_frame(pgn, unseal, max_size, chunked=True)[0]
 
 
-def _decode_frame(pgn, unseal, *, chunked):
+def _decode_frame(pgn, unseal, max_size, *, chunked):
     tag, _, games = pgn.partition(b"\n")
     prefix = CHUNK_TAG if chunked else b'[ArchiveDigest "'
     if tag != prefix + hashlib.sha256(games).hexdigest().encode() + b'"]':
@@ -118,6 +127,8 @@ def _decode_frame(pgn, unseal, *, chunked):
         info = CHUNK_INFO.unpack_from(frame, offset)
         if info[0] >= info[1]:
             raise ValueError("Invalid chunk number")
+        if info[1] > 1 and size == 0:
+            raise ValueError("Empty chunk in multi-record stream")
         offset += CHUNK_INFO.size
     end = offset + length
     if (
@@ -127,12 +138,20 @@ def _decode_frame(pgn, unseal, *, chunked):
         or any(frame[end:])
     ):
         raise ValueError("Invalid archive frame")
+    if max_size is not None and size > max_size:
+        raise ValueError("Payload exceeds size limit")
     body = frame[offset:end]
     if flags & 2:
         if unseal is None:
             raise ValueError("Encrypted archive requires unseal")
         body = unseal(body)
-    data = brotli.decompress(body) if flags & 1 else body
+    data = body
+    if flags & 1:
+        decoder = brotli.Decompressor()
+        # Allow one extra byte to distinguish exact completion from overflow.
+        data = decoder.process(body, output_buffer_limit=min(size + 1, sys.maxsize))
+        if not decoder.is_finished():
+            raise ValueError("Incomplete or oversized Brotli payload")
     if len(data) != size or hashlib.sha256(data).digest() != digest:
         raise ValueError("Payload checksum failed")
     return data, info

@@ -53,7 +53,14 @@ big endian u64 original and stored lengths, then the 32 byte SHA-256 of
 the original, stored bytes and zero padding. Callers can supply seal and
 unseal functions for authenticated encryption after compression. Lengths
 and plaintext hash remain visible. Checksums alone cannot prevent forgery.
-Use trusted inputs since decoding and decompression are unbounded in memory.
+Use trusted inputs. Both decode and decode_chunk accept max_size in
+plaintext bytes. For a stream the budget applies across all chunks.
+The decoder rejects declarations above the remaining budget before
+unsealing and limits Brotli output to the declared size plus a sentinel
+byte, rounded up by Brotli's buffer allocation. It checks completion and
+exact length. This does not limit PGN parsing, hook memory or Brotli's
+internal state. Without max_size the declared length can be arbitrarily
+large.
 
 ## End to end
 
@@ -100,7 +107,9 @@ times, so these figures do not give a combined peak.
 The Python API and CLI still write CDB1 by default. For CDB2, use
 `encode(data, chunk_size=65536)` or concatenate the PGN records yielded
 by `encode_chunks(data, 65536)`. The size is a positive plaintext byte
-count. Only the last chunk can be short. Empty input yields one empty
+count. All non-final chunks must match the first chunk's width.
+In a multi-record stream the final chunk must contain between one byte
+and that width, inclusive. Empty input yields one empty
 chunk. Each record starts a fresh board and integer block and ends at a
 game boundary, including the usual final blank line.
 

@@ -57,3 +57,41 @@ class Chunks(unittest.TestCase):
                 decode(bad)
         with self.assertRaises(ValueError):
             decode_chunk(a + b)
+
+    def test_mixed_widths(self):
+        data = b"x" * 28
+        seven, nine, eight = [list(encode_chunks(data, n)) for n in (7, 9, 8)]
+        with self.assertRaisesRegex(ValueError, "width"):
+            decode(seven[0] + nine[1] + eight[2] + eight[3])
+
+    def test_final_width(self):
+        from chessdb import CHUNK_INFO, _encode_frame
+        import hashlib
+
+        for tail in (b"", b"xyz"):
+            data = b"ab" + tail
+            digest = hashlib.sha256(data).digest()
+            stream = b"".join(
+                _encode_frame(part, None, CHUNK_INFO.pack(i, 2, digest))
+                for i, part in enumerate((b"ab", tail))
+            )
+            with self.assertRaisesRegex(ValueError, "chunk"):
+                decode(stream)
+
+    def test_size_limits(self):
+        import brotli
+
+        data = bytes(131072)
+        first, last = encode_chunks(data, 65536)
+        self.assertEqual(decode(first + last, max_size=len(data)), data)
+        with self.assertRaisesRegex(ValueError, "size limit"):
+            decode(first + last, max_size=len(data) - 1)
+        with self.assertRaisesRegex(ValueError, "size limit"):
+            decode_chunk(first, max_size=100)
+        with self.assertRaisesRegex(ValueError, "size limit"):
+            decode(encode(data), max_size=100)
+
+        record = encode(bytes(100), chunk_size=100, seal=lambda body: body)
+        oversized = brotli.compress(bytes(8 << 20), quality=1)
+        with self.assertRaisesRegex(ValueError, "oversized Brotli"):
+            decode_chunk(record, unseal=lambda body: oversized)
