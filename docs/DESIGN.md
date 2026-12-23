@@ -53,7 +53,14 @@ big endian u64 original and stored lengths, then the 32 byte SHA-256 of
 the original, stored bytes and zero padding. Callers can supply seal and
 unseal functions for authenticated encryption after compression. Lengths
 and plaintext hash remain visible. Checksums alone cannot prevent forgery.
-Use trusted inputs since decoding and decompression are unbounded in memory.
+Use trusted inputs. Both decode and decode_chunk accept max_size in
+plaintext bytes. For a stream the budget applies across all chunks.
+The decoder rejects declarations above the remaining budget before
+unsealing and limits Brotli output to the declared size plus a sentinel
+byte, rounded up by Brotli's buffer allocation. It checks completion and
+exact length. This does not limit PGN parsing, hook memory or Brotli's
+internal state. Without max_size the declared length can be arbitrarily
+large.
 
 ## End to end
 
@@ -94,3 +101,59 @@ include pipes and the decoded byte comparison, excluding input generation
 and outer compression. Peak resident memory comes from getrusage through
 the end of decoding. Python and its largest child can peak at different
 times, so these figures do not give a combined peak.
+
+## Independent chunks (CDB2)
+
+The Python API and CLI still write CDB1 by default. For CDB2, use
+`encode(data, chunk_size=65536)` or concatenate the PGN records yielded
+by `encode_chunks(data, 65536)`. The size is a positive plaintext byte
+count. All non-final chunks must match the first chunk's width.
+In a multi-record stream the final chunk must contain between one byte
+and that width, inclusive. Empty input yields one empty
+chunk. Each record starts a fresh board and integer block and ends at a
+game boundary, including the usual final blank line.
+
+Each record begins with `[ChunkDigest "<hex>"]` and LF. The lowercase
+SHA-256 covers exactly the remaining PGN bytes of that record, starting
+with the first Result tag. The next ChunkDigest tag or EOF ends the
+record. This marker cannot occur in canonical Result tags or SAN.
+A writer can record the byte offset and length of each yielded record
+and pass exactly that slice to `decode_chunk(record)` later.
+
+The move frame uses the CDB1 layout with magic CDB2. Flags, both lengths
+and the plaintext SHA-256 apply to this chunk alone. Before the stored
+body, insert 48 bytes in this order.
+
+| Offset in frame | Field |
+|---:|---|
+| 53 | Zero-based chunk number, big endian u64 |
+| 61 | Chunk count, big endian u64, greater than the number |
+| 69 | Raw 32-byte SHA-256 of the complete plaintext payload |
+| 101 | Stored chunk bytes, then zero padding to a 64-byte boundary |
+
+Brotli with raw fallback and optional sealing run independently for each
+chunk. Hooks must support independent calls and handle nonce uniqueness
+when applicable. A single read checks the PGN digest, framing, chunk
+length and plaintext digest. Only `decode(pgn)` checks the entire sequence
+from zero, matching counts and payload hashes, and the reconstructed
+payload hash. Use a separate payload per file to keep changes local to
+that file. An isolated read needs an external reference to establish
+that the selected record belongs to the intended file and position.
+
+### Chunk overhead
+
+Run `python3 benchmark.py 1000000` and `python3 benchmark.py 1000000 65536`
+on the same machine. Both use seed 42 and verify the full round trip.
+Median throughput from three alternating runs on a shared machine follows.
+
+| Format | PGN bytes | Bits/ply | Encode MB/min | Decode MB/min |
+|---|---:|---:|---:|---:|
+| CDB1 | 10,414,583 | 4.682 | 9.54 | 13.77 |
+| CDB2, 16 chunks | 10,437,422 | 4.672 | 10.92 | 13.55 |
+
+PGN grew by 0.22%. Median encode throughput rose 14.5% and decode
+throughput fell 1.6%. Timing ranges overlapped in both directions and
+some runs overlapped tests, so these measurements cannot establish a
+speed advantage. Each chunk adds a subprocess per direction and loses
+compression context across boundaries. Smaller chunks and compressible
+data may cost more.
