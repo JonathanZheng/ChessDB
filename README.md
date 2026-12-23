@@ -23,6 +23,9 @@ Only decode trusted archives. This provides no secrecy by default.
 
 After setup, run these commands on macOS or Linux. Use new output paths
 with existing parents. Keep the archive outside the source folder.
+Pack and update stage the archive in a private directory beside the
+destination. Publishing the completed file requires hard link support
+on that filesystem and fails if the destination already exists.
 
 ```sh
 python3 chessdb.py pack project project.pgn

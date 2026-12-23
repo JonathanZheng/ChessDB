@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import os
+import secrets
 import stat
 import sys
 import unicodedata
@@ -84,23 +85,48 @@ def _walk(fd, prefix=""):
             raise ValueError(f"Unsupported file or symlink {path!r}")
 
 
+def _check_outside(root, parent):
+    """Compare directory identities, including case and normalization aliases."""
+    source = os.fstat(root)
+    current = os.dup(parent)
+    try:
+        while True:
+            here = os.fstat(current)
+            if os.path.samestat(here, source):
+                raise ValueError("Write the archive outside the source folder")
+            ancestor = os.open("..", os.O_RDONLY | os.O_DIRECTORY, dir_fd=current)
+            os.close(current)
+            current = ancestor
+            if os.path.samestat(here, os.fstat(current)):
+                return
+    finally:
+        os.close(current)
+
+
 @contextmanager
-def _output(path):
+def _output(path, *, root=None):
     with _directory(path.parent.parts) as parent:
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-        fd = os.open(path.name, flags, 0o600, dir_fd=parent)
+        if root is not None:
+            _check_outside(root, parent)
+        stage = ".chessdb-" + secrets.token_hex(16)
+        os.mkdir(stage, 0o700, dir_fd=parent)
         try:
-            with os.fdopen(fd, "wb") as stream:
-                yield stream
-        except BaseException:
-            os.unlink(path.name, dir_fd=parent)
-            raise
+            with _directory([stage], parent=parent) as private:
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                fd = os.open("archive", flags, 0o600, dir_fd=private)
+                try:
+                    with os.fdopen(fd, "wb") as stream:
+                        yield stream
+                    # A hard link publishes the closed file only if the name is free.
+                    os.link("archive", path.name, src_dir_fd=private, dst_dir_fd=parent)
+                finally:
+                    os.unlink("archive", dir_fd=private)
+        finally:
+            os.rmdir(stage, dir_fd=parent)
 
 
 def pack(source, destination):
-    if destination.resolve().is_relative_to(source.resolve()):
-        raise ValueError("Write the archive outside the source folder")
-    with _directory(source.parts) as root, _output(destination) as stream:
+    with _directory(source.parts) as root, _output(destination, root=root) as stream:
 
         def items():
             names = []

@@ -118,3 +118,53 @@ class FolderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             folders.update(self.archive, ROOT / "README.md", "new", dest)
         self.assertFalse(dest.exists())
+
+    def test_interruption_preserves_competing_file(self):
+        source = self.root / "project"
+        source.mkdir()
+
+        def interrupt(stream, items):
+            stream.write(b"partial")
+            if self.archive.exists():
+                self.archive.rename(self.root / "moved")
+            self.archive.write_bytes(b"unrelated")
+            raise KeyboardInterrupt
+
+        with patch("folders.write_entries", side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                folders.pack(source, self.archive)
+        self.assertEqual(self.archive.read_bytes(), b"unrelated")
+        self.assertEqual(set(self.root.iterdir()), {source, self.archive})
+
+    def test_publish_never_overwrites(self):
+        source = self.root / "project"
+        source.mkdir()
+
+        def compete(stream, items):
+            stream.write(b"finished")
+            self.archive.write_bytes(b"competing")
+
+        with patch("folders.write_entries", side_effect=compete):
+            with self.assertRaises(FileExistsError):
+                folders.pack(source, self.archive)
+        self.assertEqual(self.archive.read_bytes(), b"competing")
+        self.assertEqual(set(self.root.iterdir()), {source, self.archive})
+
+    def test_nested_destination(self):
+        source = self.root / "Project"
+        (source / "nested").mkdir(parents=True)
+        for directory in (source, source / "nested"):
+            with self.assertRaises(ValueError):
+                folders.pack(source, directory / "self.pgn")
+        self.assertEqual(tree(source), {Path("nested"): None})
+
+    def test_case_alias_destination(self):
+        source = self.root / "Project"
+        (source / "nested").mkdir(parents=True)
+        alias = self.root / "project"
+        if not alias.exists():
+            self.skipTest("Requires a case-insensitive volume")
+        for directory in (alias, alias / "nested"):
+            with self.assertRaises(ValueError):
+                folders.pack(source, directory / "self.pgn")
+        self.assertEqual(tree(source), {Path("nested"): None})
