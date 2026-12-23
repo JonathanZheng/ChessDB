@@ -105,9 +105,12 @@ def decode(pgn: bytes, *, unseal=None, max_size=None) -> bytes:
     return bytes(output)
 
 
-def decode_chunk(pgn: bytes, *, unseal=None, max_size=None) -> bytes:
-    """Decode exactly one record yielded by encode_chunks."""
-    return _decode_frame(pgn, unseal, max_size, chunked=True)[0]
+def decode_chunk(pgn: bytes, *, unseal=None, max_size=None, standalone=False) -> bytes:
+    """Decode one CDB2 record. With standalone=True it must be a complete payload."""
+    data, info = _decode_frame(pgn, unseal, max_size, chunked=True)
+    if standalone and info != (0, 1, hashlib.sha256(data).digest()):
+        raise ValueError("Expected a complete single-record payload")
+    return data
 
 
 def _decode_frame(pgn, unseal, max_size, *, chunked):
