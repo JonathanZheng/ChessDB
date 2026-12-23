@@ -44,22 +44,59 @@ def _write_all(destination, data):
 
 def write_archive(destination, files, *, chunk_size=65536):
     """Write a new archive from a mapping of path strings to bytes."""
+    write_entries(destination, files.items(), chunk_size=chunk_size)
+
+
+def write_entries(destination, items, *, chunk_size=65536, previous=None):
+    """Consume (path, bytes) pairs, optionally retaining other files from previous."""
+    if previous is not None:
+        chunk_size = previous.chunk_size
     if type(chunk_size) is not int or chunk_size <= 0:
         raise ValueError("Expected a positive integer chunk size")
     entries = {}
     with TemporaryFile() as records:
-        for path, data in files.items():
+
+        def append_record(chunks, record, digest):
+            chunks.append([records.tell(), len(record), digest])
+            _write_all(records, record)
+
+        for path, data in items:
+            if path in entries:
+                raise ValueError("Duplicate archive path")
             if not isinstance(path, str) or not path:
                 raise ValueError("Expected a nonempty path string")
             if json.loads(_json(path)) != path:
                 raise ValueError("Path cannot round-trip through JSON")
+            old = previous.entries.get(path) if previous else None
             chunks = []
             for start in range(0, len(data), chunk_size):
                 part = data[start : start + chunk_size]
-                record = chessdb.encode(part, chunk_size=chunk_size)
-                chunks.append([records.tell(), len(record), sha256(part).hexdigest()])
-                records.write(record)
+                digest = sha256(part).hexdigest()
+                index = start // chunk_size
+                if (
+                    old
+                    and index < len(old.chunks)
+                    and old.chunks[index].checksum == digest
+                ):
+                    record, _ = previous._record(path, index)
+                else:
+                    record = chessdb.encode(part, chunk_size=chunk_size)
+                append_record(chunks, record, digest)
             entries[path] = [len(data), sha256(data).hexdigest(), chunks]
+
+        if previous is not None:
+            for path, entry in previous.entries.items():
+                if path in entries:
+                    continue
+                chunks = []
+                checksum = sha256()
+                for index, chunk in enumerate(entry.chunks):
+                    record, data = previous._record(path, index)
+                    checksum.update(data)
+                    append_record(chunks, record, chunk.checksum)
+                if checksum.hexdigest() != entry.checksum:
+                    raise ArchiveError(f"File checksum failed for {path!r}")
+                entries[path] = [entry.size, entry.checksum, chunks]
 
         manifest = chessdb.encode(_json([chunk_size, entries]))
         _write_all(destination, f'[ArchiveIndex "1 {len(manifest)}"]\n'.encode("ascii"))
@@ -160,21 +197,8 @@ class Archive:
         width = self.chunk_size
         if start < stop:
             for index in range(start // width, (stop - 1) // width + 1):
-                chunk = entry.chunks[index]
                 pos = index * width
-                size = min(width, entry.size - pos)
-                self._source.seek(self._base + chunk.offset)
-                record = self._source.read(chunk.length)
-                try:
-                    if len(record) != chunk.length:
-                        raise ArchiveError("Short record")
-                    data = chessdb.decode_chunk(record, max_size=size, standalone=True)
-                    if len(data) != size or sha256(data).hexdigest() != chunk.checksum:
-                        raise ArchiveError("Checksum mismatch")
-                except (ValueError, brotli.error) as exc:
-                    raise ArchiveError(
-                        f"Missing or damaged chunk {index} of {path!r}"
-                    ) from exc
+                _, data = self._record(path, index)
                 result.extend(data[max(0, start - pos) : stop - pos])
         if (
             start == 0
@@ -183,3 +207,20 @@ class Archive:
         ):
             raise ArchiveError(f"File checksum failed for {path!r}")
         return bytes(result)
+
+    def _record(self, path, index):
+        entry = self.entries[path]
+        chunk = entry.chunks[index]
+        pos = index * self.chunk_size
+        size = min(self.chunk_size, entry.size - pos)
+        self._source.seek(self._base + chunk.offset)
+        record = self._source.read(chunk.length)
+        try:
+            if len(record) != chunk.length:
+                raise ArchiveError("Short record")
+            data = chessdb.decode_chunk(record, max_size=size, standalone=True)
+            if len(data) != size or sha256(data).hexdigest() != chunk.checksum:
+                raise ArchiveError("Checksum mismatch")
+        except (ValueError, brotli.error) as exc:
+            raise ArchiveError(f"Missing or damaged chunk {index} of {path!r}") from exc
+        return record, data

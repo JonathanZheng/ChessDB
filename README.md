@@ -15,10 +15,49 @@ python3 -m unittest
 python3 benchmark.py 1000000
 ```
 
-Archive a directory first with `tar -cf project.tar project`. Output paths
-must be new. The library exposes `chessdb.encode(data)` and
+Output paths must be new. The library exposes `chessdb.encode(data)` and
 `chessdb.decode(pgn)` on bytes. Preserve game order and exact formatting.
 Only decode trusted archives. This provides no secrecy by default.
+
+## Pack and restore a folder
+
+After setup, run these commands on macOS or Linux. Use new output paths
+with existing parents. Keep the archive outside the source folder.
+Pack and update stage the archive in a private directory beside the
+destination. Publishing the completed file requires hard link support
+on that filesystem and fails if the destination already exists.
+
+```sh
+python3 chessdb.py pack project project.pgn
+python3 chessdb.py unpack project.pgn restored
+diff -r project restored
+```
+
+Pack includes hidden files, regular file contents and empty directories.
+Permissions, timestamps and ownership are omitted. Folder operations
+reject symlinks and special files. Use UTF-8 names without backslashes,
+colons or conflicting case or Unicode spellings. Extraction rejects
+absolute names, dot components and parent traversal. A failed unpack
+can leave a partial output directory. Only open trusted archives.
+
+## Add or replace a file
+
+Give `update` the existing archive, a local file, its relative path inside
+the archive and a new archive path. For example, to add or replace
+`docs/notes.txt` from a local copy, run
+
+```sh
+python3 chessdb.py update project.pgn notes.txt docs/notes.txt revised.pgn
+python3 chessdb.py unpack revised.pgn revised
+```
+
+The original archive stays intact. Update verifies and copies unchanged
+PGN records, including matching chunks at the same positions within the
+replaced file. It encodes changed chunks and a new manifest. Pack uses
+64 KiB chunks. Allow temporary disk space for the encoded records and
+memory for the largest file. See the [index format](docs/DESIGN.md).
+
+## Single-file measurements
 
 A 30 MB random input produced **312.33 MB of PGN** or **123.98 MB with
 external zstd**. Decompress outer zstd before decoding. Two 100 MB random
