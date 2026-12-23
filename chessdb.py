@@ -162,15 +162,30 @@ def _decode_frame(pgn, unseal, max_size, *, chunked):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["encode", "decode"])
-    parser.add_argument("source", type=Path)
-    parser.add_argument("destination", type=Path)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for command in ("encode", "decode", "pack", "unpack", "update"):
+        sub = commands.add_parser(command)
+        sub.add_argument("source", type=Path)
+        if command == "update":
+            sub.add_argument("file", type=Path)
+            sub.add_argument("name")
+        sub.add_argument("destination", type=Path)
     args = parser.parse_args()
     try:
-        data = (encode if args.command == "encode" else decode)(
-            args.source.read_bytes()
-        )
-        with args.destination.open("xb") as dest:
-            dest.write(data)
+        if args.command in ("encode", "decode"):
+            data = (encode if args.command == "encode" else decode)(
+                args.source.read_bytes()
+            )
+            with args.destination.open("xb") as dest:
+                dest.write(data)
+        else:
+            import folders
+
+            if args.command == "update":
+                folders.update(args.source, args.file, args.name, args.destination)
+            elif args.command == "pack":
+                folders.pack(args.source, args.destination)
+            else:
+                folders.unpack(args.source, args.destination)
     except (ValueError, OSError, brotli.error) as error:
         parser.error(str(error))

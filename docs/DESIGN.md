@@ -206,3 +206,17 @@ and digest. Full reads also verify the file digest. Damage to an
 unselected record of unchanged length is detected only when read.
 ArchiveError reports missing or damaged records. Unknown paths raise
 KeyError. As with the underlying codec, only open trusted archives.
+
+### Folder convention
+
+Folder commands store paths relative to the input root with slash
+separators. A zero-byte entry ending in a single slash marks a directory,
+so empty directories survive a round trip. Other directories are implicit
+in the file paths. The root itself needs no entry. Adding a file below an
+explicit directory preserves that marker. There are no link entries.
+
+Updating creates a separate archive. It compares the replacement's
+plaintext chunks with the prior checksums at the same path and index,
+validates reused records by decoding them and copies their original PGN
+bytes. Unrelated files also retain their records. Only new or changed
+records and the manifest pass through the encoder.
