@@ -73,10 +73,16 @@ The text is ASCII with LF line endings. Every game has this form.
    space, or LF instead when the game's ply count is a multiple of 8.
 3. `*`, then LF twice.
 
-The digest tag is its own line directly before the first game's Result
-tag. No other tags appear. A game that ends on a multiple of 8 plies
-therefore has `*` on its own line, and any other game has it after a space.
-The file ends with the final game's two LF bytes.
+In a CDB1 archive, the ArchiveDigest tag is its own line directly before
+the first game's Result tag, and no other tags appear. CDB2 instead puts a
+ChunkDigest line before the first game of every record, as described under
+[Independent chunks](#independent-chunks-cdb2). An indexed archive starts
+with an ArchiveIndex line, followed by a CDB1 manifest and CDB2 records, as
+described under [Indexed archives](#indexed-archives-version-1).
+
+A game that ends on a multiple of 8 plies has `*` on its own line, and any
+other game has it after a space. Every record, and so every file, ends with
+its final game's two LF bytes.
 
 Moves use standard algebraic notation.
 
