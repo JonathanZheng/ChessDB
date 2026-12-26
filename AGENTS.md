@@ -4,9 +4,23 @@ ChessDB encodes arbitrary bytes as legal chess games in PGN format and recovers 
 
 ## Codec layout and checks
 
-PR #1 adds the Python library and CLI in `chessdb.py`, Rust move handling in `src/`, and tests in `test_codec.py`. See `docs/DESIGN.md` for the file format and benchmark results.
+| Path | Purpose |
+| --- | --- |
+| `chessdb.py` | Codec library and the CLI for every command |
+| `archive.py` | Indexed archives with random access to stored files |
+| `folders.py` | Folder operations behind `pack`, `unpack` and `update` |
+| `src/lib.rs`, `src/bin/moves.rs` | Rust conversion between bytes and moves, and the helper `chessdb.py` runs |
+| `src/bin/legal.rs`, `src/bin/sample.rs` | Legal move listing for tests and the capacity sample for `measure.py` |
+| `test_codec.py`, `test_chunks.py` | Tests for the CDB1 and CDB2 formats |
+| `test_archive.py`, `test_folders.py` | Tests for indexed archives and folder commands |
+| `fixtures/v1.pgn` | Stored CDB1 archive that must keep decoding |
+| `benchmark.py`, `benchmark_scale.py`, `measure.py` | Throughput, large input and representation measurements |
+| `docs/DESIGN.md` | File formats, design decisions and benchmark results |
+| `MEMORY.md` | Lessons from past bugs. Read it before changing the codec or archives |
 
-Use a 64-bit machine with Python 3.12 and Rust 1.87 or newer. With the codec checked out, run these commands from the repository root.
+`encode` and `decode` handle a single payload. `pack`, `unpack` and `update` handle indexed archives. The two archive types are not interchangeable.
+
+Use a 64-bit machine with Python 3.12 and Rust 1.87 or newer. Run these commands from the repository root.
 
 ```sh
 python3 -m venv .venv
