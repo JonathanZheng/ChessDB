@@ -1,5 +1,37 @@
 # ChessDB
 
+ChessDB stores any file or folder as legal chess games in PGN text and
+restores the original bytes exactly. The choice of each move among the
+legal moves carries the data. It is an experiment in using chess games
+as a storage format, and it costs space. Random or already compressed
+data grows to about 10.4 times its size, or about 4.1 times after
+compressing the PGN with zstd. Compressible data grows less.
+
+A file containing the 13 bytes `Hello, chess!` without a trailing newline
+becomes two games. The output starts like this.
+
+```
+[ArchiveDigest "c4c5a00efc182740f6faf2bb1edd762b9be0a3ec600b152775f8e3f5ca55d81f"]
+[Result "*"]
+
+1. d4 g6 2. Na3 Nf6 3. Nf3 Rg8 4. b4 h5
+5. Qd3 Rg7 6. Rg1 a6 7. Qd2 c6 8. h4 Qb6
+```
+
+## Choose a command
+
+There are two archive types, and each command accepts only its own.
+
+| To store | Write with | Read with | First tag in the PGN |
+|---|---|---|---|
+| One file | `encode` | `decode` | `ArchiveDigest` |
+| A folder | `pack` or `update` | `unpack` or `update` | `ArchiveIndex` |
+
+Running `decode` on a packed folder fails with `Corrupt archive or games
+out of order`, even when the archive is intact. Running `unpack` or
+`update` on a single-file archive fails with `Missing or unsupported
+archive manifest`. Check the first tag before assuming damage.
+
 ## Store a file as chess games
 
 Use Python 3.12 and Rust 1.87 or newer on a 64 bit machine.

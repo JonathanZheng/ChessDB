@@ -43,7 +43,8 @@ each index times the preceding product. This wastes less than one move
 of capacity per block and bounds integer work. One choice consumes no bits.
 Reset the board at 160 plies, insufficient material or no legal moves,
 carrying the unfinished integer across games. End immediately after
-the final block. Pin the legal list order to shakmaty 0.29.4.
+the final block. The legal list order comes from shakmaty 0.29.4 and is
+specified under [Legal move order](#legal-move-order).
 
 The first game adds ArchiveDigest, a hex SHA-256 over all bytes starting
 at the first Result tag. Physical order is authoritative. Preserve the
@@ -61,6 +62,82 @@ byte, rounded up by Brotli's buffer allocation. It checks completion and
 exact length. This does not limit PGN parsing, hook memory or Brotli's
 internal state. Without max_size the declared length can be arbitrarily
 large.
+
+### PGN text layout
+
+The text is ASCII with LF line endings. Every game has this form.
+
+1. The line `[Result "*"]`, then an empty line.
+2. The moves. Before each White move, write the move number, a period and
+   a space, restarting from 1 in each game. After each move, write one
+   space, or LF instead when the game's ply count is a multiple of 8.
+3. `*`, then LF twice.
+
+The digest tag is its own line directly before the first game's Result
+tag. No other tags appear. A game that ends on a multiple of 8 plies
+therefore has `*` on its own line, and any other game has it after a space.
+The file ends with the final game's two LF bytes.
+
+Moves use standard algebraic notation.
+
+- Pieces are `K`, `Q`, `R`, `B` and `N`. Pawn moves have no piece letter.
+- Captures use `x`. Pawn captures, including en passant, start with the
+  origin file. En passant has no other marker.
+- Promotions append `=` and the piece letter. Castling is `O-O` or `O-O-O`.
+- When another piece of the same type can legally move to the same square,
+  add the origin file if no such piece shares that file. Otherwise add the
+  origin rank if no such piece shares that rank, or the file then the rank
+  if both are shared.
+- Append `#` for checkmate, or `+` for any other check.
+
+### Blocks and game boundaries
+
+Zero-pad the frame to a multiple of 64 bytes and encode the blocks in
+order. Each block is one little endian integer. For each move, the
+remainder is the zero-based index in the legal move order below and the
+quotient carries to the next move. A block always starts a new product
+of 1, but it continues the current game.
+
+Start each game from the standard position. After each move, end the game
+if it has 160 plies, is checkmate or stalemate, or has insufficient
+material. Insufficient material means no pawns, rooks or queens remain and
+the other pieces are nothing, a single knight, or only bishops that all
+stand on squares of one color. Repetition and the fifty-move rule do not
+end a game. Start the next game only when another move is needed, so the
+output never contains a game without moves. After the last block, end an
+unfinished game at once. A decoder must finish a block exactly on the last
+move and reject a block value of 2^512 or more.
+
+### Legal move order
+
+Number the squares a1, b1 to h1, then a2 to h2, up to h8. Lower and higher
+squares below refer to this numbering for both colors. Build the list from
+these groups and keep only legal moves without changing the order.
+
+When the side to move is not in check, the groups are
+
+1. En passant captures, by origin square from low to high.
+2. Pawn moves, in the order given below.
+3. Knight, bishop, rook, then queen moves. Within each type, order by
+   origin square and then by destination square, both from low to high.
+4. King moves other than castling, by destination square from low to high.
+5. Kingside castling, then queenside castling.
+
+When the side to move is in check, the king moves come directly after the
+en passant captures. The pawn, knight, bishop, rook and queen moves follow
+in the order above. In double check only king moves are legal.
+
+Pawn moves have four parts for both colors.
+
+1. Captures toward the a file.
+2. Captures toward the h file.
+3. Single advances.
+4. Double advances.
+
+Within each part, list every move that does not promote by destination
+square from low to high, then the promotions by destination square from low
+to high. Each promotion destination gives queen, rook, bishop and knight in
+that order.
 
 ## End to end
 
