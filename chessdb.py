@@ -172,20 +172,18 @@ if __name__ == "__main__":
         sub.add_argument("destination", type=Path)
     args = parser.parse_args()
     try:
+        import folders
+
         if args.command in ("encode", "decode"):
             data = (encode if args.command == "encode" else decode)(
                 args.source.read_bytes()
             )
-            with args.destination.open("xb") as dest:
-                dest.write(data)
+            folders.write_file(args.destination, data)
+        elif args.command == "update":
+            folders.update(args.source, args.file, args.name, args.destination)
+        elif args.command == "pack":
+            folders.pack(args.source, args.destination)
         else:
-            import folders
-
-            if args.command == "update":
-                folders.update(args.source, args.file, args.name, args.destination)
-            elif args.command == "pack":
-                folders.pack(args.source, args.destination)
-            else:
-                folders.unpack(args.source, args.destination)
+            folders.unpack(args.source, args.destination)
     except (ValueError, OSError, brotli.error) as error:
         parser.error(str(error))

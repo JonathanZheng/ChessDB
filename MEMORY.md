@@ -9,3 +9,4 @@
 - Check JSON path round trips before writing. Explicit surrogate pairs can collapse into a single scalar and collide with another name.
 - Stage new archives privately and publish with a no-replace hard link. An interrupted writer must never unlink the requested destination because another process can replace it.
 - Compare opened directory identities up the destination ancestor chain. Path spelling alone misses aliases on case-insensitive volumes.
+- Give every command that writes a file the same staged publishing. Opening the destination directly leaves a truncated file after a failed write, and that file then blocks the retry.

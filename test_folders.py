@@ -1,5 +1,8 @@
 import io
+import os
 from pathlib import Path
+import random
+import resource
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -168,3 +171,84 @@ class FolderTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 folders.pack(source, directory / "self.pgn")
         self.assertEqual(tree(source), {Path("nested"): None})
+
+
+class SingleFileOutputTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.data = random.Random(7).randbytes(5000)
+        self.plain = self.root / "plain"
+        self.plain.write_bytes(self.data)
+        self.pgn = self.root / "games.pgn"
+        self.pgn.write_bytes(chessdb.encode(self.data))
+        self.folder = self.root / "out"
+        self.folder.mkdir()
+        self.dest = self.folder / "result"
+        self.cases = [
+            ("encode", self.plain, self.pgn.read_bytes()),
+            ("decode", self.pgn, self.data),
+        ]
+
+    def cli(self, *args, setup=None):
+        command = [sys.executable, "-B", ROOT / "chessdb.py", *args]
+        return subprocess.run(
+            command, preexec_fn=setup, stderr=subprocess.PIPE
+        ).returncode
+
+    def test_failed_write_allows_retry(self):
+        def limit():
+            _, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (4096, hard))
+
+        for command, source, expected in self.cases:
+            with self.subTest(command):
+                self.assertNotEqual(
+                    self.cli(command, source, self.dest, setup=limit), 0
+                )
+                self.assertEqual(list(self.folder.iterdir()), [])
+                self.assertEqual(self.cli(command, source, self.dest), 0)
+                self.assertEqual(self.dest.read_bytes(), expected)
+                self.dest.unlink()
+
+    def test_existing_destination(self):
+        self.dest.write_bytes(b"keep")
+        for command, source, _ in self.cases:
+            with self.subTest(command):
+                self.assertNotEqual(self.cli(command, source, self.dest), 0)
+                self.assertEqual(list(self.folder.iterdir()), [self.dest])
+                self.assertEqual(self.dest.read_bytes(), b"keep")
+
+    def test_symlinked_parent_and_umask(self):
+        link = self.root / "link"
+        link.symlink_to(self.folder, target_is_directory=True)
+        for command, source, expected in self.cases:
+            for mask, mode in ((0o022, 0o644), (0o077, 0o600)):
+                with self.subTest(command=command, mask=mask):
+                    done = self.cli(
+                        command, source, link / "result", setup=lambda: os.umask(mask)
+                    )
+                    self.assertEqual(done, 0)
+                    self.assertEqual(self.dest.read_bytes(), expected)
+                    self.assertEqual(self.dest.stat().st_mode & 0o777, mode)
+                    self.assertEqual(list(self.folder.iterdir()), [self.dest])
+                    self.dest.unlink()
+
+    def test_competing_file_and_interruption(self):
+        link = os.link
+
+        def compete(*args, **kwargs):
+            self.dest.write_bytes(b"other")
+            link(*args, **kwargs)
+
+        with patch("folders.os.link", compete):
+            with self.assertRaises(FileExistsError):
+                folders.write_file(self.dest, self.data)
+        self.assertEqual(self.dest.read_bytes(), b"other")
+        self.assertEqual(list(self.folder.iterdir()), [self.dest])
+        self.dest.unlink()
+        with patch("folders.os.link", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                folders.write_file(self.dest, self.data)
+        self.assertEqual(list(self.folder.iterdir()), [])

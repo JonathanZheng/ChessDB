@@ -47,18 +47,22 @@ python3 -m unittest
 python3 benchmark.py 1000000
 ```
 
-Output paths must be new. The library exposes `chessdb.encode(data)` and
-`chessdb.decode(pgn)` on bytes. Preserve game order and exact formatting.
-Only decode trusted archives. This provides no secrecy by default.
+Run the commands on macOS or Linux. Output paths must be new, with an
+existing parent directory. Every command except `unpack` writes its output
+in a private `.chessdb-` folder followed by 32 hexadecimal characters
+beside the destination, then publishes the completed file. A failed write
+leaves no output, so you can run the command again. Publishing requires
+hard link support on that filesystem and fails if the destination already
+exists. See [Clean up after a forced stop](#clean-up-after-a-forced-stop).
+
+The library exposes `chessdb.encode(data)` and `chessdb.decode(pgn)` on
+bytes. Preserve game order and exact formatting. Only decode trusted archives. This
+provides no secrecy by default.
 
 ## Pack and restore a folder
 
-After setup, run these commands on macOS or Linux. Use new output paths
-with existing parents. Keep the archive outside the source folder.
-Pack and update stage the archive in a private `.chessdb-` folder followed
-by 32 hexadecimal characters in the destination's parent directory.
-Publishing the completed file requires hard link support on that filesystem
-and fails if the destination already exists.
+After setup, run these commands. Keep the archive outside the source
+folder.
 
 ```sh
 python3 chessdb.py pack project project.pgn
@@ -71,13 +75,7 @@ Permissions, timestamps and ownership are omitted. Folder operations
 reject symlinks and special files. Use UTF-8 names without backslashes,
 colons or conflicting case or Unicode spellings. Extraction rejects
 absolute names, dot components and parent traversal. A failed unpack
-can leave a partial output directory. If pack, unpack or update is
-forcibly stopped, pack and update can leave a `.chessdb-` staging folder
-with a 32 hexadecimal character suffix beside the destination, and
-unpack can leave a partial output directory. After confirming the
-command is no longer running, list the destination's parent directory
-and remove only the exact leftover folder from the interrupted run with
-`rm -rf`; keep the source folder and archive. Only open trusted archives.
+can leave a partial output directory. Only open trusted archives.
 
 ## Add or replace a file
 
@@ -95,6 +93,15 @@ PGN records, including matching chunks at the same positions within the
 replaced file. It encodes changed chunks and a new manifest. Pack uses
 64 KiB chunks. Allow temporary disk space for the encoded records and
 memory for the largest file. See the [index format](docs/DESIGN.md).
+
+## Clean up after a forced stop
+
+A forcibly stopped `encode`, `decode`, `pack` or `update` can leave its
+`.chessdb-` staging folder beside the destination. A stopped `unpack` can
+leave a partial output directory. After confirming the command is no longer
+running, list the destination's parent directory and remove only the exact
+leftover folder from the interrupted run with `rm -rf`. Keep the source
+and any archive.
 
 ## Single-file measurements
 

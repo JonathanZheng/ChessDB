@@ -8,11 +8,11 @@ ChessDB encodes arbitrary bytes as legal chess games in PGN format and recovers 
 | --- | --- |
 | `chessdb.py` | Codec library and the CLI for every command |
 | `archive.py` | Indexed archives with random access to stored files |
-| `folders.py` | Folder operations behind `pack`, `unpack` and `update` |
+| `folders.py` | Folder operations behind `pack`, `unpack` and `update`, and safe output files for `encode` and `decode` |
 | `src/lib.rs`, `src/bin/moves.rs` | Rust conversion between bytes and moves, and the helper `chessdb.py` runs |
 | `src/bin/legal.rs`, `src/bin/sample.rs` | Legal move listing for tests and the capacity sample for `measure.py` |
 | `test_codec.py`, `test_chunks.py` | Tests for the CDB1 and CDB2 formats |
-| `test_archive.py`, `test_folders.py` | Tests for indexed archives and folder commands |
+| `test_archive.py`, `test_folders.py` | Tests for indexed archives, folder commands and safe output files |
 | `fixtures/v1.pgn` | Stored CDB1 archive that must keep decoding |
 | `benchmark.py`, `benchmark_scale.py`, `measure.py` | Throughput, large input and representation measurements |
 | `docs/DESIGN.md` | File formats, design decisions and benchmark results |
