@@ -12,6 +12,10 @@ ENGINE = Path(__file__).resolve().parent / "target/release/moves"
 HEADER = struct.Struct(">4sBQQ32s")
 
 
+class SizeLimitError(ValueError):
+    """Decoded data would exceed the caller's max_size."""
+
+
 def moves(mode, data):
     result = subprocess.run([ENGINE, mode], input=data, stdout=subprocess.PIPE)
     if result.returncode:
@@ -142,7 +146,7 @@ def _decode_frame(pgn, unseal, max_size, *, chunked):
     ):
         raise ValueError("Invalid archive frame")
     if max_size is not None and size > max_size:
-        raise ValueError("Payload exceeds size limit")
+        raise SizeLimitError("Payload exceeds size limit")
     body = frame[offset:end]
     if flags & 2:
         if unseal is None:
@@ -160,6 +164,12 @@ def _decode_frame(pgn, unseal, max_size, *, chunked):
     return data, info
 
 
+def _byte_count(text):
+    if not (text.isascii() and text.isdigit()):
+        raise argparse.ArgumentTypeError("expected a whole number of bytes")
+    return int(text)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -170,20 +180,33 @@ if __name__ == "__main__":
             sub.add_argument("file", type=Path)
             sub.add_argument("name")
         sub.add_argument("destination", type=Path)
+        if command in ("decode", "unpack", "update"):
+            sub.add_argument(
+                "--max-size",
+                type=_byte_count,
+                metavar="BYTES",
+                help="fail if the stored data is larger than this many bytes",
+            )
     args = parser.parse_args()
     try:
         import folders
 
-        if args.command in ("encode", "decode"):
-            data = (encode if args.command == "encode" else decode)(
-                args.source.read_bytes()
-            )
+        if args.command == "encode":
+            folders.write_file(args.destination, encode(args.source.read_bytes()))
+        elif args.command == "decode":
+            data = decode(args.source.read_bytes(), max_size=args.max_size)
             folders.write_file(args.destination, data)
         elif args.command == "update":
-            folders.update(args.source, args.file, args.name, args.destination)
+            folders.update(
+                args.source,
+                args.file,
+                args.name,
+                args.destination,
+                max_size=args.max_size,
+            )
         elif args.command == "pack":
             folders.pack(args.source, args.destination)
         else:
-            folders.unpack(args.source, args.destination)
+            folders.unpack(args.source, args.destination, max_size=args.max_size)
     except (ValueError, OSError, brotli.error) as error:
         parser.error(str(error))
