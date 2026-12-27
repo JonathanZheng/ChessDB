@@ -33,6 +33,13 @@ def _json(value):
     return json.dumps(value, separators=(",", ":"), sort_keys=True).encode("ascii")
 
 
+def check_size(what, size, max_size):
+    if max_size is not None and size > max_size:
+        raise chessdb.SizeLimitError(
+            f"{what} exceeds size limit: {size} bytes, limit {max_size}"
+        )
+
+
 def _write_all(destination, data):
     pending = memoryview(data)
     while pending:
@@ -47,7 +54,9 @@ def write_archive(destination, files, *, chunk_size=65536):
     write_entries(destination, files.items(), chunk_size=chunk_size)
 
 
-def write_entries(destination, items, *, chunk_size=65536, previous=None):
+def write_entries(
+    destination, items, *, chunk_size=65536, previous=None, max_manifest=None
+):
     """Consume (path, bytes) pairs, optionally retaining other files from previous."""
     if previous is not None:
         chunk_size = previous.chunk_size
@@ -98,7 +107,9 @@ def write_entries(destination, items, *, chunk_size=65536, previous=None):
                     raise ArchiveError(f"File checksum failed for {path!r}")
                 entries[path] = [entry.size, entry.checksum, chunks]
 
-        manifest = chessdb.encode(_json([chunk_size, entries]))
+        raw = _json([chunk_size, entries])
+        check_size("Archive manifest", len(raw), max_manifest)
+        manifest = chessdb.encode(raw)
         _write_all(destination, f'[ArchiveIndex "1 {len(manifest)}"]\n'.encode("ascii"))
         _write_all(destination, manifest)
         records.seek(0)
@@ -161,8 +172,11 @@ def _parse(raw, available):
 
 
 class Archive:
-    def __init__(self, source):
-        """Load only the manifest from a seekable binary stream."""
+    def __init__(self, source, max_size=None):
+        """Load only the manifest from a seekable binary stream.
+
+        max_size separately limits the manifest and the total size of all files.
+        """
         self._source = source
         end = source.seek(0, 2)
         source.seek(0)
@@ -179,12 +193,18 @@ class Archive:
         if not manifest.startswith(b'[ArchiveDigest "'):
             raise ArchiveError("Invalid archive manifest format")
         try:
-            raw = chessdb.decode(manifest)
+            raw = chessdb.decode(manifest, max_size=max_size)
             self.chunk_size, self.entries = _parse(raw, end - self._base)
         except ArchiveError:
             raise
+        except chessdb.SizeLimitError as exc:
+            raise chessdb.SizeLimitError(
+                f"Archive manifest exceeds size limit of {max_size} bytes"
+            ) from exc
         except (ValueError, TypeError, RecursionError, brotli.error) as exc:
             raise ArchiveError("Damaged archive manifest") from exc
+        total = sum(entry.size for entry in self.entries.values())
+        check_size("Total file size", total, max_size)
 
     def read(self, path, start=0, stop=None):
         """Return plaintext bytes in [start, stop). Bounds must lie in the file."""

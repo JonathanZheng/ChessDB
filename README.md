@@ -59,6 +59,23 @@ The library exposes `chessdb.encode(data)` and `chessdb.decode(pgn)` on
 bytes. Preserve game order and exact formatting. Only decode trusted archives. This
 provides no secrecy by default.
 
+## Limit the decoded size
+
+A small PGN can expand to a very large file. `decode`, `unpack` and
+`update` accept `--max-size` with a whole number of bytes.
+
+```sh
+python3 chessdb.py decode games.pgn restored.tar --max-size 50000000
+python3 chessdb.py unpack project.pgn restored --max-size 50000000
+```
+
+For folder archives the limit applies to the total size of all files and,
+separately, to the manifest, which can outweigh very small files. `update`
+applies it to both the existing and the new archive. A command over the
+limit fails without leaving any output. There is no default limit. The
+option does not limit memory for reading the PGN and its moves, which
+grows with the PGN size.
+
 ## Pack and restore a folder
 
 After setup, run these commands. Keep the archive outside the source

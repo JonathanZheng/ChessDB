@@ -173,6 +173,87 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(tree(source), {Path("nested"): None})
 
 
+class SizeLimitTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.data = bytes(5000)
+        self.source = self.root / "source"
+        self.source.mkdir()
+        (self.source / "a").write_bytes(self.data)
+        (self.source / "b").write_bytes(b"xyz")
+        self.archive = self.root / "files.pgn"
+        folders.pack(self.source, self.archive)
+        self.out = self.root / "out"
+        self.before = set(self.root.iterdir())
+
+    def cli(self, *args):
+        command = [sys.executable, "-B", ROOT / "chessdb.py", *args]
+        done = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+        return done.returncode, done.stderr
+
+    def rejected(self, message, *args):
+        code, error = self.cli(*args)
+        self.assertEqual(code, 2)
+        self.assertIn(message, error)
+        self.assertEqual(set(self.root.iterdir()), self.before)
+
+    def test_decode(self):
+        pgn = self.root / "games.pgn"
+        self.before.add(pgn)
+        for size in (None, 2000):
+            with self.subTest(chunk_size=size):
+                pgn.write_bytes(chessdb.encode(self.data, chunk_size=size))
+                self.rejected(
+                    "exceeds size limit", "decode", pgn, self.out, "--max-size", "4999"
+                )
+                for limit in (["--max-size", "5000"], []):
+                    self.assertEqual(self.cli("decode", pgn, self.out, *limit)[0], 0)
+                    self.assertEqual(self.out.read_bytes(), self.data)
+                    self.out.unlink()
+        pgn.write_bytes(chessdb.encode(b""))
+        self.assertEqual(self.cli("decode", pgn, self.out, "--max-size", "0")[0], 0)
+
+    def test_unpack(self):
+        args = ("unpack", self.archive, self.out, "--max-size")
+        self.rejected("Total file size exceeds size limit", *args, "5002")
+        self.rejected("Archive manifest exceeds size limit", *args, "10")
+        self.assertEqual(self.cli(*args, "5003")[0], 0)
+        self.assertEqual(tree(self.source), tree(self.out))
+
+    def test_update(self):
+        local = self.root / "local"
+        local.write_bytes(bytes(10))
+        self.before.add(local)
+        for name, total in (("c", 5013), ("b", 5010)):
+            with self.subTest(name):
+                args = ("update", self.archive, local, name, self.out, "--max-size")
+                self.rejected("Updated total file size", *args, str(total - 1))
+                self.assertEqual(self.cli(*args, str(total))[0], 0)
+                with self.out.open("rb") as stream:
+                    Archive(stream, max_size=total)
+                self.out.unlink()
+        self.rejected(
+            "Archive manifest exceeds size limit",
+            "update", self.archive, local, "n" * 6000, self.out, "--max-size", "5100",
+        )
+
+    def test_limit_checked_before_records(self):
+        with self.archive.open("rb") as stream:
+            with patch("chessdb.decode_chunk", side_effect=AssertionError):
+                with self.assertRaises(chessdb.SizeLimitError):
+                    Archive(stream, max_size=5002)
+
+    def test_invalid_values(self):
+        for value in ("-1", "1.5", "1_000", "ten", ""):
+            with self.subTest(value):
+                self.rejected(
+                    "expected a whole number of bytes",
+                    "decode", self.archive, self.out, "--max-size", value,
+                )
+
+
 class SingleFileOutputTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()

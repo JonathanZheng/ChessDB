@@ -7,7 +7,7 @@ import stat
 import sys
 import unicodedata
 
-from archive import Archive, write_entries
+from archive import Archive, check_size, write_entries
 
 
 def _parts(name):
@@ -164,22 +164,27 @@ def _check_entries(archive):
             archive.read(name)
 
 
-def update(source, file, name, destination):
+def update(source, file, name, destination, *, max_size=None):
     if name.endswith("/"):
         raise ValueError("Expected a file path")
     with _directory(source.parent.parts) as base, _input(base, source.name) as stream:
-        archive = Archive(stream)
+        archive = Archive(stream, max_size)
         _check_entries(archive)
         _validate([*archive.entries, name])
         with _directory(file.parent.parts) as parent:
             data = _read(parent, file.name)
+        # The new archive must open under the same limit as the old one.
+        kept = sum(e.size for path, e in archive.entries.items() if path != name)
+        check_size("Updated total file size", kept + len(data), max_size)
         with _output(destination) as output:
-            write_entries(output, [(name, data)], previous=archive)
+            write_entries(
+                output, [(name, data)], previous=archive, max_manifest=max_size
+            )
 
 
-def unpack(source, destination):
+def unpack(source, destination, *, max_size=None):
     with _directory(source.parent.parts) as base, _input(base, source.name) as stream:
-        archive = Archive(stream)
+        archive = Archive(stream, max_size)
         _check_entries(archive)
         with _directory(destination.parent.parts) as parent:
             os.mkdir(destination.name, 0o700, dir_fd=parent)

@@ -290,6 +290,15 @@ unselected record of unchanged length is detected only when read.
 ArchiveError reports missing or damaged records. Unknown paths raise
 KeyError. As with the underlying codec, only open trusted archives.
 
+`Archive(source, max_size=n)` limits the decoded manifest to n bytes and
+then rejects a total of all file sizes above n, before decoding any file
+record. The two limits are separate, so n must cover the larger of the
+manifest and the file total. A breach raises `chessdb.SizeLimitError`, a
+ValueError that is not an ArchiveError. The command option `--max-size`
+passes this limit. Updating also applies it to the new total and the new
+manifest, so the result opens under the same limit. As with `decode`, the
+limit does not cover PGN parsing or memory in the Rust helper.
+
 ### Folder convention
 
 Folder commands store paths relative to the input root with slash
