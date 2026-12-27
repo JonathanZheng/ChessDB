@@ -1,4 +1,4 @@
-"""POSIX folder operations for indexed ChessDB archives."""
+"""POSIX folder operations and safe output files for ChessDB."""
 
 from contextlib import contextmanager
 import os
@@ -108,21 +108,38 @@ def _output(path, *, root=None):
     with _directory(path.parent.parts) as parent:
         if root is not None:
             _check_outside(root, parent)
-        stage = ".chessdb-" + secrets.token_hex(16)
-        os.mkdir(stage, 0o700, dir_fd=parent)
-        try:
-            with _directory([stage], parent=parent) as private:
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-                fd = os.open("archive", flags, 0o600, dir_fd=private)
-                try:
-                    with os.fdopen(fd, "wb") as stream:
-                        yield stream
-                    # A hard link publishes the closed file only if the name is free.
-                    os.link("archive", path.name, src_dir_fd=private, dst_dir_fd=parent)
-                finally:
-                    os.unlink("archive", dir_fd=private)
-        finally:
-            os.rmdir(stage, dir_fd=parent)
+        with _staged(parent, path.name) as stream:
+            yield stream
+
+
+@contextmanager
+def _staged(parent, name, mode=0o600):
+    """Write privately inside parent, then publish the finished file as name."""
+    stage = ".chessdb-" + secrets.token_hex(16)
+    os.mkdir(stage, 0o700, dir_fd=parent)
+    try:
+        with _directory([stage], parent=parent) as private:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            fd = os.open("archive", flags, mode, dir_fd=private)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    yield stream
+                # A hard link publishes the closed file only if the name is free.
+                os.link("archive", name, src_dir_fd=private, dst_dir_fd=parent)
+            finally:
+                os.unlink("archive", dir_fd=private)
+    finally:
+        os.rmdir(stage, dir_fd=parent)
+
+
+def write_file(path, data):
+    """Publish a complete new file. Unlike folder output, follow parent symlinks."""
+    parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with _staged(parent, path.name, 0o666) as stream:
+            stream.write(data)
+    finally:
+        os.close(parent)
 
 
 def pack(source, destination):
